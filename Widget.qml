@@ -737,13 +737,16 @@ Panel {
 
   // The bar's CenterSections in this window that is drawn in the middle of
   // the bar (the other copy sits beside the right section for a notch).
+  // Only CenterSections has a besideRight property; Omarchy 4.6 removed the
+  // boxStart property this check also required, which left the pills
+  // uncompacted.
   function findCenterSections() {
     var top = root
     while (top.parent) top = top.parent
     var stack = [top]
     for (var n = 0; stack.length > 0 && n < 4000; n++) {
       var it = stack.pop()
-      if (it !== root && ("besideRight" in it) && ("boxStart" in it) && it.active && !it.besideRight) return it
+      if (it !== root && ("besideRight" in it) && ("active" in it) && it.active && !it.besideRight) return it
       var kids = it.children || []
       for (var i = 0; i < kids.length; i++) stack.push(kids[i])
     }
