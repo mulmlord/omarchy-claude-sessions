@@ -7,7 +7,7 @@
 # Each session also carries `agents`, its subagents that are still running.
 # Their transcripts live in ~/.claude/projects/<project>/<sessionId>/subagents/
 # as agent-<id>.jsonl beside agent-<id>.meta.json (type, description). A
-# subagent is done once its last assistant message calls SubagentHandback or
+# subagent is done once its last assistant message calls SubagentHandback or StructuredOutput (workflow agents; transcripts under subagents/workflows/<run>/) or
 # ends the turn, its meta says `finished`, or a <task-notification> for it
 # (completed/killed/failed) is newer than its transcript. One whose transcript
 # hasn't been written for 15 minutes, or predates the session's process,
@@ -106,10 +106,11 @@ sessions='[]' agentFiles=() transcripts=() newWatch=()
       [[ -n ${owner[$s]} ]] && continue   # an orphaned job is its own job
       owner[$s]=$sid
       started[$s]=$((${at:-0} / 1000))
-      agentFiles+=("$config"/projects/*/"$s"/subagents/agent-*.jsonl)
+      agentFiles+=("$config"/projects/*/"$s"/subagents/agent-*.jsonl "$config"/projects/*/"$s"/subagents/workflows/*/agent-*.jsonl)
       transcripts+=("$config"/projects/*/"$s".jsonl)
       newWatch+=("$config"/projects/*/"$s" "$config"/projects/*/"$s"/subagents "$config"/projects/*/"$s".jsonl
-                 "$config"/projects/*/"$s"/subagents/agent-*.json* "$cache/ctx/$s.json")
+                 "$config"/projects/*/"$s"/subagents/agent-*.json* "$config"/projects/*/"$s"/subagents/workflows
+                 "$config"/projects/*/"$s"/subagents/workflows/* "$config"/projects/*/"$s"/subagents/workflows/*/agent-*.json* "$cache/ctx/$s.json")
     done
   done
 } < <( ((${#files[@]})) && jq -rs --argjson live "{${live%,}}" '
@@ -191,7 +192,7 @@ done | jq -Rnc '
   def ts: (. // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null);
   def done: (.message.stop_reason // "") as $r
     | $r == "end_turn" or $r == "stop_sequence"
-      or any(.message.content[]?; .type? == "tool_use" and .name? == "SubagentHandback");
+      or any(.message.content[]?; .type? == "tool_use" and (.name? | IN("SubagentHandback", "StructuredOutput")));
   def firstLine: tostring | split("\n")[0];
   # A tool call in a few words: what it runs, edits or looks for.
   def action: .name as $n | (.input // {}) as $i
