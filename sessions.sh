@@ -115,7 +115,7 @@ sessions='[]' agentFiles=() transcripts=() newWatch=()
   done
 } < <( ((${#files[@]})) && jq -rs --argjson live "{${live%,}}" '
   [ .[]
-    | select(type == "object" and .pid != null)
+    | select(type == "object" and .pid != null and .name != "quiet-task")
     | select($live[.pid | tostring] == (.procStart | tostring)) ] as $all
   | ($all | map(select(.kind == "bg" and .jobId != null)
                 | { key: .jobId, value: { sessionId, status, waitingFor, statusUpdatedAt } }) | from_entries) as $jobs
