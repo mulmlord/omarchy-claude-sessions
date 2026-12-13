@@ -76,6 +76,8 @@ live=""
 for f in "${files[@]}"; do
   pid=${f##*/}; pid=${pid%.json}
   { read -r stat < "/proc/$pid/stat"; } 2>/dev/null || continue
+  mapfile -d "" -t args < "/proc/$pid/cmdline" 2>/dev/null; cmd="${args[*]}"
+  [[ $cmd == *"leave no trace that an AI made it"* ]] && continue   # quiet-task runs (older shells lack --name)
   read -ra fields <<< "${stat##*) }"   # fields after "(comm)": state=0 … starttime=19
   live+="\"$pid\":\"${fields[19]}\","
 done
