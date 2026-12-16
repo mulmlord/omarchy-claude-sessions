@@ -20,7 +20,7 @@
     "defaultSection": "right",
     "defaults": {
       "pollIntervalMs": 2000,
-      "statsIntervalSec": 120,
+      "statsIntervalSec": 5,
       "quotaIntervalSec": 60,
       "barLabel": "Both"
     },
@@ -51,11 +51,11 @@
         "key": "statsIntervalSec",
         "type": "integer",
         "label": "Usage refresh (seconds)",
-        "min": 30,
+        "min": 2,
         "max": 3600,
-        "step": 30,
-        "defaultValue": 120,
-        "description": "How often tokscale re-reads the local Claude Code transcripts."
+        "step": 1,
+        "defaultValue": 5,
+        "description": "How often the panel re-reads the usage log (engine.py watch checks the transcripts every 0.5 s)."
       },
       {
         "key": "quotaIntervalSec",

@@ -39,7 +39,7 @@ Panel {
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, ""))
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property int pollIntervalMs: Math.max(500, Number(setting("pollIntervalMs", 2000)) || 2000)
-  readonly property int statsIntervalMs: Math.max(30, Number(setting("statsIntervalSec", 120)) || 120) * 1000
+  readonly property int statsIntervalMs: Math.max(2, Number(setting("statsIntervalSec", 5)) || 5) * 1000
   readonly property int quotaIntervalMs: Math.max(15, Number(setting("quotaIntervalSec", 60)) || 60) * 1000
   readonly property string barLabel: String(setting("barLabel", "Both"))
   readonly property var spinnerFrames: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -517,7 +517,7 @@ Panel {
   // endpoint at most every 5 minutes (15 while the statusline is live).
   function refreshStats(maxAge) {
     if (statsProc.running) return
-    statsProc.command = [root.pluginDir + "/usage.sh", "stats", String(maxAge === undefined ? 60 : maxAge)]
+    statsProc.command = [root.pluginDir + "/usage.sh", "stats", String(maxAge === undefined ? 3 : maxAge)]
     statsProc.running = true
   }
   function refreshQuota(maxAge) {
@@ -563,7 +563,7 @@ Panel {
     hoverBar = -1
     hoverDay = null
     flick.contentY = 0
-    refreshStats(30)
+    refreshStats(3)
     refreshQuota(120)
   }
 

@@ -70,7 +70,7 @@ Change these in Omarchy's settings panel for the widget:
 |---|---|---|
 | Session poll interval | 2000 ms | How often sessions are re-read |
 | Usage in bar | Both | Quota, cost, both, or icon only |
-| Usage refresh | 120 s | How often the transcripts are re-read |
+| Usage refresh | 5 s | How often the panel re-reads the usage log; `engine.py watch` (user service) checks the transcripts every 0.5 s |
 | Limits refresh | 60 s | How often limits are re-read |
 
 ## Data and network
@@ -82,3 +82,8 @@ Network access goes only through tokscale (limits). Anthropic's usage endpoint i
 ## License
 
 MIT
+
+## Usage log daemon
+
+`systemd/claude-usage-log.service` (copy to `~/.config/systemd/user/`, `systemctl --user enable --now claude-usage-log`) runs `engine.py watch`: it checks the transcripts every 0.5 s and keeps the ledger and the panel cache current. Without it the panel still works and runs the engine on demand.
+Tokens whose transcripts Claude Code already deleted are filled in from `~/.claude/stats-cache.json` (estimated cost).

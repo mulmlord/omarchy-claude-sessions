@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Own usage engine for the widget (replaces tokscale for stats and prices).
 
-  engine.py stats    -> {days, hours, time} from the transcripts + a persistent ledger
+  engine.py stats    -> {days, hours, time} from the transcripts + a persistent ledger (one shot)
+  engine.py watch    -> daemon: checks the transcripts every 0.5 s, keeps the ledger and
+                        $CACHE/stats.json current (heartbeat every second)
   engine.py prices   -> per-token rates {model: {i,o,r,w,w1}} for usage.sh sessions
 
 Transcripts are deleted by Claude Code after cleanupPeriodDays, so every day is
 also kept in ledger.json (~/.local/share/mulm.claude-sessions) and never shrinks.
 Days before the oldest transcript come from ~/.claude/stats-cache.json (tokens
 and messages only; cost estimated from each model's average token mix, active
-time unknown). Prices: https://platform.claude.com/docs/en/about-claude/pricing
+time unknown). The same file also fills the part of a day whose transcripts are gone. Prices: https://platform.claude.com/docs/en/about-claude/pricing
 """
 import glob, json, os, pickle, sys, time
 from datetime import datetime, timezone
@@ -63,15 +65,11 @@ def ts(s):
         return None
 
 
-def scan():
-    """Per-file incremental parse: {path: [size, offset, msgs, stamps, sid]}."""
-    os.makedirs(CACHE, exist_ok=True)
-    cf = CACHE + "/engine.pkl"
-    try:
-        st = pickle.load(open(cf, "rb"))
-    except Exception:
-        st = {}
-    files = glob.glob(CLAUDE + "/projects/**/*.jsonl", recursive=True)
+def scan(st, files=None):
+    """Incremental parse into st: {path: [size, offset, msgs, stamps, sid]}. True if anything changed."""
+    if files is None:
+        files = glob.glob(CLAUDE + "/projects/**/*.jsonl", recursive=True)
+    changed = False
     for f in files:
         try:
             size = os.path.getsize(f)
@@ -110,12 +108,25 @@ def scan():
                     u.get("cache_read_input_tokens") or 0, c5, c1, u.get("speed") == "fast")
         e[0], e[1], e[4] = size, e[1] + end, sid
         st[f] = e
-    for f in [f for f in st if f not in set(files)]:
+        changed = True
+    keep = set(files)
+    for f in [f for f in st if f not in keep]:
         del st[f]
-    tmp = cf + ".%d" % os.getpid()
+    return changed
+
+
+def load_state():
+    try:
+        return pickle.load(open(CACHE + "/engine.pkl", "rb"))
+    except Exception:
+        return {}
+
+
+def save_state(st):
+    os.makedirs(CACHE, exist_ok=True)
+    tmp = CACHE + "/engine.pkl.%d" % os.getpid()
     pickle.dump(st, open(tmp, "wb"))
-    os.replace(tmp, cf)
-    return st
+    os.replace(tmp, CACHE + "/engine.pkl")
 
 
 def day(t):
@@ -128,19 +139,27 @@ def active(stamps):
     for a, b in zip(stamps, stamps[1:]):
         if b - a <= GAP:
             run += b - a
+            tot += b - a
         else:
             best, run = max(best, run), 0
-        tot += b - a if b - a <= GAP else 0
     return tot, max(best, run)
 
 
-def compute(st):
+def empty():
+    return {"c": 0.0, "t": 0, "m": 0, "b": [0, 0, 0, 0], "mo": {}, "h": {}}
+
+
+def compute(st, since=0.0):
+    """Per-day figures from messages and stamps at or after `since` (0 = everything)."""
     msgs = {}
-    for e in st.values():
+    live = [e for e in st.values() if not since or (e[3] and max(e[3][-50:]) >= since)]  # old files can't hold newer lines
+    for e in live:
         msgs.update(e[2])
     days = {}
     for t, model, i, o, r, c5, c1, fast in msgs.values():
-        d = days.setdefault(day(t), {"c": 0.0, "t": 0, "m": 0, "b": [0, 0, 0, 0], "mo": {}, "h": {}})
+        if t < since:
+            continue
+        d = days.setdefault(day(t), empty())
         c = cost(model, i, o, r, c5, c1, fast) or 0.0
         tk = i + o + r + c5 + c1
         d["c"] += c; d["t"] += tk; d["m"] += 1
@@ -150,24 +169,18 @@ def compute(st):
         x["c"] += c; x["t"] += tk; x["m"] += 1
         hh = d["h"].setdefault(datetime.fromtimestamp(t).hour, [0.0, 0, 0])
         hh[0] += c; hh[1] += tk; hh[2] += 1
-    stamps = {}
-    sess = {}
-    for e in st.values():
-        stamps.setdefault(day(0), None)
+    stamps, sess = {}, {}
+    for e in live:
         for t in e[3]:
-            stamps.setdefault(day(t), []).append(t)
-        if e[3]:
-            sess.setdefault(e[4], []).extend(e[3])
-    for k in list(stamps):
-        if stamps[k] is None:
-            del stamps[k]
-        else:
-            stamps[k].sort()
-            days.setdefault(k, {"c": 0.0, "t": 0, "m": 0, "b": [0, 0, 0, 0], "mo": {}, "h": {}})
-            days[k]["a"], days[k]["lg"] = (x * 1000 for x in active(stamps[k]))
-    scount = {}
-    spans = []
-    for sid, ss in sess.items():
+            if t >= since:
+                stamps.setdefault(day(t), []).append(t)
+                sess.setdefault(e[4], []).append(t)
+    for k, v in stamps.items():
+        v.sort()
+        days.setdefault(k, empty())
+        days[k]["a"], days[k]["lg"] = (x * 1000 for x in active(v))
+    scount, spans = {}, []
+    for ss in sess.values():
         ss.sort()
         for d in {day(t) for t in ss}:
             scount[d] = scount.get(d, 0) + 1
@@ -185,86 +198,160 @@ def compute(st):
     return days, mx
 
 
-def legacy(have):
-    """Days from stats-cache.json that no transcript or ledger entry covers."""
+def load_ledger():
+    try:
+        return json.load(open(DATA + "/ledger.json"))
+    except Exception:
+        return {"days": {}, "maxConc": 0, "longest": 0}
+
+
+def save_ledger(led):
+    os.makedirs(DATA, exist_ok=True)
+    tmp = DATA + "/ledger.json.%d" % os.getpid()
+    json.dump(led, open(tmp, "w"), separators=(",", ":"))
+    os.replace(tmp, DATA + "/ledger.json")
+
+
+def merge(led, days, conc):
+    ld = led["days"]
+    for d, v in days.items():
+        keep = {k: v[k] for k in ("c", "t", "m", "b", "mo", "a", "lg", "sc") if k in v}
+        old = ld.get(d)
+        # transcripts may be partly deleted: a day only ever grows
+        if not old or v["m"] >= old["m"]:
+            ld[d] = keep
+    led["maxConc"] = max(led.get("maxConc", 0), conc)
+    led["longest"] = max(led.get("longest", 0), *(v.get("lg", 0) for v in days.values()), 0)
+
+
+def remainder():
+    """Per day: what stats-cache.json knows beyond the transcripts (deleted ones), by model."""
     try:
         sc = json.load(open(CLAUDE + "/stats-cache.json"))
     except Exception:
-        return {}
+        return {}, {}
     avg = {}  # model -> ($/token, token mix) from the model's lifetime totals
     for m, u in (sc.get("modelUsage") or {}).items():
         v = [u.get("inputTokens", 0), u.get("outputTokens", 0), u.get("cacheReadInputTokens", 0),
              u.get("cacheCreationInputTokens", 0)]
         n = sum(v)
         c = cost(m, v[0], v[1], v[2], v[3], 0) if n else None
-        if c is not None and n:
+        if c is not None:
             avg[m] = (c / n, [x / n for x in v])
     act = {a["date"]: a for a in sc.get("dailyActivity", [])}
-    out = {}
-    for dm in sc.get("dailyModelTokens", []):
-        d = dm["date"]
-        if d in have:
-            continue
-        o = {"c": 0.0, "t": 0, "m": act.get(d, {}).get("messageCount", 0), "b": [0, 0, 0, 0], "mo": {},
-             "h": {}, "a": 0, "lg": 0, "sc": act.get(d, {}).get("sessionCount", 0), "e": 1}
-        for m, t in dm["tokensByModel"].items():
-            c, mix = avg.get(m, (0, [0, 0, 0, 0]))
-            o["c"] += c * t; o["t"] += t
-            o["mo"][m] = {"c": c * t, "t": t, "m": 0}
-            for k in range(4):
-                o["b"][k] += round(t * mix[k])
-        out[d] = o
-    return out
+    return {d["date"]: d["tokensByModel"] for d in sc.get("dailyModelTokens", [])}, (avg, act)
 
 
-def stats():
-    st = scan()
-    days, conc = compute(st)
-    os.makedirs(DATA, exist_ok=True)
-    lf = DATA + "/ledger.json"
-    try:
-        led = json.load(open(lf))
-    except Exception:
-        led = {"days": {}, "maxConc": 0, "longest": 0}
+def build(led, today_h):
     ld = led["days"]
-    for d, v in days.items():
-        keep = {k: v[k] for k in ("c", "t", "m", "b", "mo", "a", "lg", "sc") if k in v}
-        old = ld.get(d)
-        # transcripts may be partly deleted: a day only ever grows
-        if not old or old.get("e") or v["m"] >= old["m"]:
-            ld[d] = keep
-    for d, v in legacy(ld).items():
-        ld[d] = v
-    led["maxConc"] = max(led.get("maxConc", 0), conc)
-    led["longest"] = max(led.get("longest", 0), *(v.get("lg", 0) for v in days.values()), 0)
-    tmp = lf + ".%d" % os.getpid()
-    json.dump(led, open(tmp, "w"), separators=(",", ":"))
-    os.replace(tmp, lf)
-
-    keys = sorted(ld)
-    costs = sorted(ld[k]["c"] for k in keys if ld[k]["c"] > 0)
+    rem, extra = remainder()
+    avg, act = extra if extra else ({}, {})
+    out = {}
+    for d in sorted(set(ld) | set(rem)):
+        o = ld.get(d) or {"c": 0.0, "t": 0, "m": 0, "b": [0, 0, 0, 0], "mo": {}, "a": 0, "sc": 0}
+        v = {"c": o["c"], "t": o["t"], "m": o["m"], "b": list(o["b"]), "mo": {k: dict(x) for k, x in o["mo"].items()},
+             "a": o.get("a", 0), "sc": o.get("sc", 0)}
+        # tokens that stats-cache.json has and the surviving transcripts lack
+        for m, t in rem.get(d, {}).items():
+            gap = t - v["mo"].get(m, {}).get("t", 0)
+            if gap <= 0:
+                continue
+            c, mix = avg.get(m, (0, [0, 0, 0, 0]))
+            x = v["mo"].setdefault(m, {"c": 0.0, "t": 0, "m": 0})
+            x["c"] += c * gap; x["t"] += gap
+            v["c"] += c * gap; v["t"] += gap
+            for k in range(4):
+                v["b"][k] += round(gap * mix[k])
+        if not o["m"]:
+            v["m"] = act.get(d, {}).get("messageCount", 0)
+            v["sc"] = act.get(d, {}).get("sessionCount", 0)
+        out[d] = v
+    keys = sorted(out)
+    costs = sorted(out[k]["c"] for k in keys if out[k]["c"] > 0)
     def lvl(c):
         if c <= 0 or not costs:
             return 0
         return 1 + min(3, int(4 * sum(1 for x in costs if x < c) / len(costs)))
     today = day(time.time())
-    hours = [{"h": h, "c": v[0], "t": v[1], "m": v[2]} for h, v in sorted(days.get(today, {}).get("h", {}).items())]
-    first = keys[0] if keys else today
+    hours = [{"h": h, "c": v[0], "t": v[1], "m": v[2]} for h, v in sorted(today_h.items())]
     return {
-        "days": [{"d": k, "c": ld[k]["c"], "t": ld[k]["t"], "m": ld[k]["m"], "a": ld[k].get("a", 0),
-                  "l": lvl(ld[k]["c"]), "b": ld[k]["b"], "mo": ld[k]["mo"]} for k in keys],
+        "days": [{"d": k, "c": out[k]["c"], "t": out[k]["t"], "m": out[k]["m"], "a": out[k]["a"],
+                  "l": lvl(out[k]["c"]), "b": out[k]["b"], "mo": out[k]["mo"]} for k in keys],
         "hours": hours,
-        "time": {"totalActiveTimeMs": sum(ld[k].get("a", 0) for k in keys),
+        "time": {"totalActiveTimeMs": sum(out[k]["a"] for k in keys),
                  "longestContinuousMs": led["longest"], "maxConcurrentSessions": led["maxConc"],
-                 "sessionCount": sum(ld[k].get("sc", 0) for k in keys),
-                 "firstDay": first,
-                 "loggedFrom": min((k for k in keys if ld[k].get("a")), default=today)},
+                 "sessionCount": sum(out[k]["sc"] for k in keys),
+                 "firstDay": keys[0] if keys else today,
+                 "loggedFrom": min((k for k in keys if out[k]["a"]), default=today)},
     }
 
 
+def publish(path, obj):
+    os.makedirs(CACHE, exist_ok=True)
+    tmp = path + ".%d" % os.getpid()
+    with open(tmp, "w") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def midnight_today():
+    n = datetime.now()
+    return datetime(n.year, n.month, n.day).timestamp()
+
+
+def stats():
+    st = load_state()
+    scan(st)
+    save_state(st)
+    led = load_ledger()
+    days, conc = compute(st)
+    merge(led, days, conc)
+    save_ledger(led)
+    return build(led, days.get(day(time.time()), empty())["h"])
+
+
+def watch():
+    """Check the transcripts every 0.5 s; log only what changed."""
+    st = load_state()
+    scan(st)
+    led = load_ledger()
+    days, conc = compute(st)
+    merge(led, days, conc)
+    save_ledger(led)
+    save_state(st)
+    out = CACHE + "/stats.json"
+    publish(out, build(led, days.get(day(time.time()), empty())["h"]))
+    last_glob = last_save = last_pub = time.time()
+    while True:
+        time.sleep(0.5)
+        now = time.time()
+        try:
+            if now - last_glob >= 10:  # new transcripts
+                files, last_glob = None, now
+            else:
+                files = list(st)
+            changed = scan(st, files)
+            if changed:
+                days, conc = compute(st, midnight_today())
+                merge(led, days, conc)
+                save_ledger(led)
+                publish(out, build(led, days.get(day(now), empty())["h"]))
+                last_pub = now
+                if now - last_save >= 60:
+                    save_state(st); last_save = now
+            elif now - last_pub >= 1:  # heartbeat so readers see the daemon is alive
+                os.utime(out)
+                last_pub = now
+        except Exception as ex:
+            print("watch:", ex, file=sys.stderr, flush=True)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "prices":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "stats"
+    if cmd == "prices":
         print(json.dumps({k: {"i": v[0] / 1e6, "o": v[4] / 1e6, "r": v[3] / 1e6, "w": v[1] / 1e6, "w1": v[2] / 1e6}
                           for k, v in P.items()}))
+    elif cmd == "watch":
+        watch()
     else:
         print(json.dumps(stats(), separators=(",", ":")))
