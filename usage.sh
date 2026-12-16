@@ -37,13 +37,13 @@ case $mode in
     # every API response, written by ~/.claude/statusline.sh) and tokscale's
     # call to Anthropic's usage endpoint, which adds the plan and per-model
     # weekly limits but answers HTTP 429 when asked often. So tokscale is asked
-    # at most every 5 min (15 min while the statusline is fresh), never twice
-    # within a minute, and the newest reading per limit wins.
+    # about every minute (never twice within a minute); its reading is the same as
+    # /usage in the terminal, so it wins while younger than 3 min, and the
+    # statusline fills in only when it is older.
     [[ -n $tokscale && -x $tokscale ]] || tokscale=false
     exec 9> "$cache/quota.lock"; flock -w 60 9
     out=$cache/quota.json tried=$cache/quota.tried sl=$cache/ratelimits.json
     (( max_age < 60 )) && max_age=60
-    (( $(age "$sl") < 600 && max_age < 900 )) && max_age=900
     if (( $(age "$out") >= max_age && $(age "$tried") >= 60 )); then
       touch "$tried"
       fresh=$(timeout 30 "$tokscale" usage --json 2>/dev/null | jq -c --argjson at "$(date +%s%3N)" '
@@ -52,11 +52,11 @@ case $mode in
         | select(.metrics | length > 0)' 2>/dev/null)
       [[ -n $fresh ]] && publish "$out" <<< "$fresh"
     fi
-    jq -cn --slurpfile t <(cat "$out" 2>/dev/null || echo '{}') --slurpfile s <(cat "$sl" 2>/dev/null || echo '{}') '
+    jq -cn --argjson now "$(date +%s%3N)" --slurpfile t <(cat "$out" 2>/dev/null || echo '{}') --slurpfile s <(cat "$sl" 2>/dev/null || echo '{}') '
       ($t[0] // {}) as $t | ($s[0] // {}) as $s | ($s.at // 0) as $sat | ($t.at // 0) as $tat
       | [ (if $s.five_hour then { label: "Session", used: $s.five_hour.used_percentage, resetsMs: ($s.five_hour.resets_at * 1000) } else empty end),
           (if $s.seven_day then { label: "Weekly", used: $s.seven_day.used_percentage, resetsMs: ($s.seven_day.resets_at * 1000) } else empty end) ] as $sm
-      | if $sat > $tat and ($sm | length) > 0 then
+      | if $sat > $tat and ($sm | length) > 0 and ($tat < $now - 180000) then
           { plan: ($t.plan // ""), at: $sat, source: "statusline",
             metrics: ($sm + [ ($t.metrics // [])[] | select(.label as $l | $sm | map(.label) | index($l) | not) ]) }
         elif ($t.metrics // [] | length) > 0 then $t + { source: "tokscale" }

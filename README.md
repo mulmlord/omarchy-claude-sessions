@@ -25,7 +25,7 @@ An [Omarchy](https://omarchy.org) bar widget for [Claude Code](https://claude.co
 - Breakdowns by model and by token type, plus a heatmap.
 - Every live session with its tokens, cost, messages and estimated share of the 5-hour limit. Its subagents are listed below it.
 
-Keys: `1`–`4` period · `m` cost/tokens · `r` refresh · `t` open tokscale.
+Keys: `1`–`4` period · `m` cost/tokens.
 
 ## Requirements
 

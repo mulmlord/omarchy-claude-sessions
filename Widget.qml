@@ -9,7 +9,7 @@ import qs.Ui
 // cost) opens a tokscale-style panel: subscription limits with pace, cost /
 // tokens / messages / active time for a period, a per-hour or per-day chart
 // stacked by model, the model and token-type breakdown, an activity heatmap
-// and the running sessions. Usage comes from engine.py via usage.sh (tokscale only for subscription limits).
+// and the running sessions. Usage comes from engine.py via usage.sh (tokscale only for the subscription limits).
 //
 // Next to it, one indicator per running Claude Code session, read from the
 // per-process records in ~/.claude/sessions/. Working sessions spin and show
@@ -175,11 +175,7 @@ Panel {
     return "$" + (v >= 1000 ? grouped(v) : num(v, v >= 100 ? 0 : 2))
   }
   function tokens(v) {
-    v = Number(v) || 0
-    if (v >= 1e9) return num(v / 1e9, 2) + "B"
-    if (v >= 1e6) return num(v / 1e6, 1) + "M"
-    if (v >= 1e3) return num(v / 1e3, 1) + "K"
-    return num(v, 0)
+    return String(Math.round(Number(v) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")
   }
   function duration(ms) {
     var min = Math.round(Math.max(0, Number(ms) || 0) / 60000)
@@ -541,10 +537,6 @@ Panel {
     var i = periods.map(function(p) { return p.value }).indexOf(period)
     setPeriod(periods[(i + dx + periods.length) % periods.length].value)
   }
-  function openTokscale() {
-    Quickshell.execDetached(["omarchy-launch-tui", "tokscale"])
-    close()
-  }
   // Detached: focus.sh may exec a terminal (herdr window, tokscale) that lives
   // on. A Process child would stay "running" that long and swallow every later
   // click, because setting running = true on a running Process does nothing.
@@ -554,8 +546,6 @@ Panel {
   function handleKey(t) {
     if (t >= "1" && t <= "4") setPeriod(periods[Number(t) - 1].value)
     else if (t === "m") metric = metric === "cost" ? "tokens" : "cost"
-    else if (t === "r") refreshAll()
-    else if (t === "t") openTokscale()
   }
 
   onOpenedChanged: {
@@ -993,8 +983,7 @@ Panel {
       foreground: root.usageColor
       tooltipText: root.opened ? "" : root.usageTooltip
       onPressed: function(button) {
-        if (button === Qt.RightButton) root.refreshAll()
-        else root.toggle()
+        root.toggle()
       }
     }
   }
@@ -1040,7 +1029,7 @@ Panel {
             foreground: root.fg
             fontFamily: root.fontFamily
             title: "Claude usage"
-            meta: root.statsError !== "" && root.statsAtMs === 0 ? "tokscale: " + root.statsError
+            meta: root.statsError !== "" && root.statsAtMs === 0 ? "usage: " + root.statsError
               : (root.statsAtMs === 0 ? "loading…" : "updated " + root.ago(root.statsAtMs))
             detail: root.quota.plan || ""
             iconComponent: Component {
@@ -1048,15 +1037,6 @@ Panel {
                 text: root.glyph.gauge
                 color: root.limitHot ? root.usageColor : root.orange
                 font.pixelSize: Style.font.display
-              }
-            }
-            trailingControl: Component {
-              PanelActionButton {
-                iconText: statsProc.running || quotaProc.running ? root.glyph.loading : root.glyph.refresh
-                tooltipText: "Refresh (r)"
-                foreground: root.fg
-                fontFamily: root.fontFamily
-                onClicked: root.refreshAll()
               }
             }
           }
@@ -1318,7 +1298,7 @@ Panel {
               text: {
                 var b = root.hoverBar >= 0 ? root.bars[root.hoverBar] : null
                 if (b) return b.label + " · " + root.money(b.c) + " · " + root.tokens(b.t) + " tokens · " + b.m + " msgs"
-                if (root.totals.t === 0) return root.statsAtMs === 0 ? "Reading usage from tokscale…" : "No usage in this period"
+                if (root.totals.t === 0) return root.statsAtMs === 0 ? "Reading usage…" : "No usage in this period"
                 var peak = root.peakBar >= 0 ? root.bars[root.peakBar] : null
                 var peakText = peak ? "peak " + (root.metric === "cost" ? root.money(peak.c) : root.tokens(peak.t)) + " " + peak.short : ""
                 if (root.period === "today")
@@ -1546,39 +1526,11 @@ Panel {
           // ---------- footer ----------
           PanelSeparator { foreground: root.fg }
 
-          Row {
-            id: footer
-            width: parent.width
-            spacing: Style.space(6)
-            readonly property real cellWidth: (width - spacing) / 2
-
-            Button {
-              width: footer.cellWidth
-              iconText: root.glyph.chart
-              text: "tokscale"
-              fontSize: Style.font.bodySmall
-              foreground: root.fg
-              fontFamily: root.fontFamily
-              bordered: true
-              onClicked: root.openTokscale()
-            }
-            Button {
-              width: footer.cellWidth
-              iconText: statsProc.running || quotaProc.running ? root.glyph.loading : root.glyph.refresh
-              text: "Refresh"
-              fontSize: Style.font.bodySmall
-              foreground: root.fg
-              fontFamily: root.fontFamily
-              bordered: true
-              onClicked: root.refreshAll()
-            }
-          }
-
           PlainLabel {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
-            text: "1–4 / ←→ period · m cost/tokens · r refresh · t tokscale"
+            text: "1–4 / ←→ period · m cost/tokens"
             color: root.faint
             font.pixelSize: Style.font.caption
           }
