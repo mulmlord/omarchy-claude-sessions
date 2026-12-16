@@ -1555,6 +1555,8 @@ Panel {
 
     PlainLabel {
       text: tile.label
+      width: tile.width
+      horizontalAlignment: Text.AlignHCenter
       color: root.dim
       font.pixelSize: Style.font.caption
       font.bold: true
@@ -1563,7 +1565,9 @@ Panel {
     PlainLabel {
       text: tile.value
       width: tile.width
-      elide: Text.ElideRight
+      horizontalAlignment: Text.AlignHCenter
+      fontSizeMode: Text.HorizontalFit
+      minimumPixelSize: 8
       font.pixelSize: Style.font.title
       font.bold: true
     }
