@@ -157,7 +157,7 @@ def compute(st, since=0.0):
         msgs.update(e[2])
     days = {}
     for t, model, i, o, r, c5, c1, fast in msgs.values():
-        if t < since:
+        if t < since or model.startswith("<synthetic"):  # Claude Code's own placeholder replies, no tokens
             continue
         d = days.setdefault(day(t), empty())
         c = cost(model, i, o, r, c5, c1, fast) or 0.0
@@ -167,8 +167,10 @@ def compute(st, since=0.0):
             d["b"][k] += v
         x = d["mo"].setdefault(norm(model), {"c": 0.0, "t": 0, "m": 0})
         x["c"] += c; x["t"] += tk; x["m"] += 1
-        hh = d["h"].setdefault(datetime.fromtimestamp(t).hour, [0.0, 0, 0])
+        hh = d["h"].setdefault(datetime.fromtimestamp(t).hour, [0.0, 0, 0, {}])
         hh[0] += c; hh[1] += tk; hh[2] += 1
+        hm = hh[3].setdefault(norm(model), [0.0, 0])
+        hm[0] += c; hm[1] += tk
     stamps, sess = {}, {}
     for e in live:
         for t in e[3]:
@@ -249,7 +251,7 @@ def build(led, today_h):
     out = {}
     for d in sorted(set(ld) | set(rem)):
         o = ld.get(d) or {"c": 0.0, "t": 0, "m": 0, "b": [0, 0, 0, 0], "mo": {}, "a": 0, "sc": 0}
-        v = {"c": o["c"], "t": o["t"], "m": o["m"], "b": list(o["b"]), "mo": {k: dict(x) for k, x in o["mo"].items()},
+        v = {"c": o["c"], "t": o["t"], "m": o["m"], "b": list(o["b"]), "mo": {k: dict(x) for k, x in o["mo"].items() if not k.startswith("<synthetic")},
              "a": o.get("a", 0), "sc": o.get("sc", 0)}
         # tokens that stats-cache.json has and the surviving transcripts lack
         for m, t in rem.get(d, {}).items():
@@ -273,7 +275,7 @@ def build(led, today_h):
             return 0
         return 1 + min(3, int(4 * sum(1 for x in costs if x < c) / len(costs)))
     today = day(time.time())
-    hours = [{"h": h, "c": v[0], "t": v[1], "m": v[2]} for h, v in sorted(today_h.items())]
+    hours = [{"h": h, "c": v[0], "t": v[1], "m": v[2], "mo": {k: {"c": x[0], "t": x[1]} for k, x in v[3].items()}} for h, v in sorted(today_h.items())]
     return {
         "days": [{"d": k, "c": out[k]["c"], "t": out[k]["t"], "m": out[k]["m"], "a": out[k]["a"],
                   "l": lvl(out[k]["c"]), "b": out[k]["b"], "mo": out[k]["mo"]} for k in keys],

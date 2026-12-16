@@ -295,20 +295,20 @@ Panel {
     return rows
   }
 
-  // Chart bars: 24 hours for today (tokscale has no per-model split per
-  // hour), one bar per day otherwise, one per week past ~two months.
+  // Chart bars: 24 hours for today (per-model split per hour from engine.py), one bar per day otherwise, one per week past ~two months.
   readonly property var bars: {
     var out = []
     if (period === "today") {
       var hours = stats && Array.isArray(stats.hours) ? stats.hours : []
       var byHour = {}
       for (var i = 0; i < hours.length; i++) byHour[hours[i].h] = hours[i]
-      var hourColor = modelRows.length === 1 ? modelRows[0].color : yellow
       for (var h = 0; h < 24; h++) {
-        var e = byHour[h] || { c: 0, t: 0, m: 0 }
+        var e = byHour[h] || { c: 0, t: 0, m: 0, mo: {} }
         var hh = String(h).padStart(2, "0") + ":00"
         out.push({ label: hh, short: hh, c: e.c, t: e.t, m: e.m,
-                   segs: e.t > 0 ? [{ color: hourColor, c: e.c, t: e.t }] : [] })
+                   segs: modelOrder.concat(Object.keys(e.mo).filter(function(id) { return modelOrder.indexOf(id) < 0 }))
+                           .filter(function(id) { return e.mo[id] && e.mo[id].t > 0 })
+                           .map(function(id) { return { color: modelColor(id), c: e.mo[id].c, t: e.mo[id].t } }) })
       }
       return out
     }
@@ -477,7 +477,12 @@ Panel {
                l: clamp(Math.round(Number(d.l) || 0), 0, 4), b: [0, 1, 2, 3].map(function(i) { return Number(b[i]) || 0 }), mo: mo }
     })
     var hours = (Array.isArray(data.hours) ? data.hours : []).slice(0, 48).map(function(h) {
-      return { h: clamp(Math.round(Number(h.h) || 0), 0, 23), c: Number(h.c) || 0, t: Number(h.t) || 0, m: Number(h.m) || 0 }
+      var mo = {}, n = 0
+      for (var id in (h.mo || {})) {
+        if (++n > 24) break
+        mo[plain(id, 64)] = { c: Number(h.mo[id].c) || 0, t: Number(h.mo[id].t) || 0 }
+      }
+      return { h: clamp(Math.round(Number(h.h) || 0), 0, 23), c: Number(h.c) || 0, t: Number(h.t) || 0, m: Number(h.m) || 0, mo: mo }
     })
     var t = data.time || {}
     stats = { days: days, hours: hours, time: {
