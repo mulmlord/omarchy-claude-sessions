@@ -32,7 +32,7 @@ Keys: `1`–`4` period · `m` cost/tokens · `r` refresh · `t` open tokscale.
 - Omarchy with shell plugins (Quickshell bar), Hyprland
 - Claude Code
 - `jq`, `flock` (util-linux)
-- [tokscale](https://www.npmjs.com/package/tokscale) for the usage panel: `npm i -g tokscale`. The session pills work without it.
+- Python 3 for the usage panel (`engine.py`: own price table, persistent ledger in `~/.local/share/mulm.claude-sessions/`, so history survives Claude Code deleting old transcripts). [tokscale](https://www.npmjs.com/package/tokscale) is optional and only supplies the subscription limits.
 
 ## Install
 
@@ -70,14 +70,14 @@ Change these in Omarchy's settings panel for the widget:
 |---|---|---|
 | Session poll interval | 2000 ms | How often sessions are re-read |
 | Usage in bar | Both | Quota, cost, both, or icon only |
-| Usage refresh | 120 s | How often tokscale re-reads the transcripts |
+| Usage refresh | 120 s | How often the transcripts are re-read |
 | Limits refresh | 60 s | How often limits are re-read |
 
 ## Data and network
 
 The widget reads local files only: `~/.claude/sessions/`, `~/.claude/projects/` (respects `CLAUDE_CONFIG_DIR`). It caches in `~/.cache/mulm.claude-sessions/`.
 
-Network access goes only through tokscale. Anthropic's usage endpoint is asked at most every 5–15 minutes, because it rate-limits frequent polling. Model prices are looked up once a week. The bar draws one widget per monitor; all of them share one cached result.
+Network access goes only through tokscale (limits). Anthropic's usage endpoint is asked at most every 5–15 minutes, because it rate-limits frequent polling. Model prices are looked up once a week. The bar draws one widget per monitor; all of them share one cached result.
 
 ## License
 

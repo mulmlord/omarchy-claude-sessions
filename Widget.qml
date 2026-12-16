@@ -9,7 +9,7 @@ import qs.Ui
 // cost) opens a tokscale-style panel: subscription limits with pace, cost /
 // tokens / messages / active time for a period, a per-hour or per-day chart
 // stacked by model, the model and token-type breakdown, an activity heatmap
-// and the running sessions. Usage comes from tokscale via usage.sh.
+// and the running sessions. Usage comes from engine.py via usage.sh (tokscale only for subscription limits).
 //
 // Next to it, one indicator per running Claude Code session, read from the
 // per-process records in ~/.claude/sessions/. Working sessions spin and show
@@ -406,7 +406,7 @@ Panel {
     }
     var d = dayMap[todayKey]
     lines.push("Today " + money(d ? d.c : 0) + " · " + tokens(d ? d.t : 0) + " tokens · " + (d ? d.m : 0) + " messages")
-    if (statsError !== "") lines.push("tokscale: " + statsError)
+    if (statsError !== "") lines.push("usage: " + statsError)
     lines.push("Click: usage panel · Right-click: refresh")
     return lines.join("\n")
   }
@@ -486,7 +486,8 @@ Panel {
     var t = data.time || {}
     stats = { days: days, hours: hours, time: {
       totalActiveTimeMs: Number(t.totalActiveTimeMs) || 0, longestContinuousMs: Number(t.longestContinuousMs) || 0,
-      maxConcurrentSessions: Number(t.maxConcurrentSessions) || 0, sessionCount: Number(t.sessionCount) || 0 } }
+      maxConcurrentSessions: Number(t.maxConcurrentSessions) || 0, sessionCount: Number(t.sessionCount) || 0,
+      firstDay: /^\d{4}-\d{2}-\d{2}$/.test(String(t.firstDay)) ? String(t.firstDay) : "" } }
     statsError = ""
     statsAtMs = Date.now()
   }
@@ -1507,7 +1508,8 @@ Panel {
                   ? root.longDate(h.d) + " · " + root.money(h.c) + " · " + root.tokens(h.t) + " tokens · " + h.m + " msgs"
                   : "No usage on " + root.longDate(h.d)
                 var tm = root.timeMetrics
-                return Object.keys(root.dayMap).length + " active days · " + root.streak + "-day streak · longest run "
+                return (tm.firstDay ? "since " + root.longDate(tm.firstDay) + " · " : "") + Object.keys(root.dayMap).length + " active days · "
+                  + root.duration(tm.totalActiveTimeMs) + " logged · " + root.streak + "-day streak · longest run "
                   + root.duration(tm.longestContinuousMs) + " · up to " + (tm.maxConcurrentSessions || 0) + " parallel"
               }
             }

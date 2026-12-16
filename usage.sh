@@ -1,14 +1,13 @@
 #!/bin/bash
-# Claude Code usage for the widget's panel, read through tokscale.
+# Claude Code usage for the widget's panel, computed by engine.py (own price table, persistent ledger).
 #   usage.sh stats [max-age-sec]  -> {days:[…], hours:[…], time:{…}} from the local transcripts
 #   usage.sh quota [max-age-sec]  -> {plan, metrics:[{label, used, resets|resetsMs}], at, source} (subscription limits)
 #   usage.sh sessions [max-age-sec] [window-start-sec] -> {ws, windowCost, sessions:{<id>:{all, main, agents}}} (per-session tokens)
 # The bar runs one widget per monitor, so answers are cached and serialized
-# with flock, so every instance shares one tokscale run.
-# Prints {"error": "..."} when tokscale is missing or fails.
+# with flock, so every instance shares one run.
 # The shell's PATH often lacks mise/npm global bins, so look there too.
+# tokscale is only used for the subscription limits (quota); stats and prices are engine.py.
 tokscale=$(command -v tokscale || ls -1d "$HOME"/.local/share/mise/installs/node/*/bin/tokscale "$HOME"/.npm-global/bin/tokscale 2>/dev/null | tail -1)
-[[ -n $tokscale && -x $tokscale ]] || { echo '{"error":"tokscale not found"}'; exit 0; }
 
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/mulm.claude-sessions
 mkdir -p "$cache"
@@ -22,25 +21,7 @@ case $mode in
     exec 9> "$cache/stats.lock"; flock -w 90 9
     out=$cache/stats.json
     if (( $(age "$out") >= max_age )); then
-      jq -cn --slurpfile g <(timeout 60 "$tokscale" graph -c claude --no-spinner 2>/dev/null || echo '{}') \
-             --slurpfile h <(timeout 60 "$tokscale" hourly --json --today -c claude --no-spinner 2>/dev/null || echo '{}') '
-        ($g[0] // {}) as $graph | ($h[0] // {}) as $hourly |
-        if $graph.contributions == null then {error: "tokscale graph failed"} else {
-          days: [ $graph.contributions[] | {
-            d: .date, c: (.totals.cost // 0), t: (.totals.tokens // 0), m: (.totals.messages // 0),
-            a: (.activeTimeMs // 0), l: (.intensity // 0),
-            b: [ .tokenBreakdown | (.input // 0), (.output // 0), (.cacheRead // 0), (.cacheWrite // 0) ],
-            mo: (reduce (.clients // [])[] as $x ({};
-                  .[$x.modelId] |= { c: ((.c // 0) + ($x.cost // 0)),
-                                     t: ((.t // 0) + ($x.tokens | (.input // 0) + (.output // 0) + (.cacheRead // 0) + (.cacheWrite // 0) + (.reasoning // 0))),
-                                     m: ((.m // 0) + ($x.messages // 0)) }))
-          } ],
-          hours: [ ($hourly.entries // [])[] | {
-            h: (.hour[11:13] | tonumber), c: (.cost // 0),
-            t: ((.input // 0) + (.output // 0) + (.cacheRead // 0) + (.cacheWrite // 0)), m: (.messageCount // 0)
-          } ],
-          time: ($graph.timeMetrics // {})
-        } end' 2>/dev/null > "$cache/stats.new" || echo '{"error":"could not parse tokscale output"}' > "$cache/stats.new"
+      python3 "${BASH_SOURCE[0]%/*}/engine.py" stats 2>/dev/null > "$cache/stats.new" || echo '{"error":"engine.py failed"}' > "$cache/stats.new"
       # Keep the last good answer when this run failed.
       if jq -e '.days' "$cache/stats.new" > /dev/null 2>&1 || [[ ! -s $out ]]; then
         publish "$out" < "$cache/stats.new"
@@ -58,6 +39,7 @@ case $mode in
     # weekly limits but answers HTTP 429 when asked often. So tokscale is asked
     # at most every 5 min (15 min while the statusline is fresh), never twice
     # within a minute, and the newest reading per limit wins.
+    [[ -n $tokscale && -x $tokscale ]] || tokscale=false
     exec 9> "$cache/quota.lock"; flock -w 60 9
     out=$cache/quota.json tried=$cache/quota.tried sl=$cache/ratelimits.json
     (( max_age < 60 )) && max_age=60
@@ -138,19 +120,8 @@ case $mode in
       )
       [[ -n $rows ]] || rows='[]'
 
-      # Rates per model from tokscale (LiteLLM), kept for a week. A model it
-      # can't price is stored as {} so it isn't asked again every refresh.
-      [[ -s $price ]] && (( $(age "$price") < 7 * 86400 )) || echo '{}' > "$price"
-      for m in $(jq -r '[.[].model] | unique | .[]' <<< "$rows"); do
-        [[ $m =~ ^[A-Za-z0-9._-]+$ ]] || continue
-        jq -e --arg m "$m" 'has($m)' "$price" > /dev/null 2>&1 && continue
-        r=$(timeout 20 "$tokscale" pricing "$m" --json 2>/dev/null | jq -c '.allRates // {} | {
-              i: .input_cost_per_token, o: .output_cost_per_token, r: .cache_read_input_token_cost,
-              w: .cache_creation_input_token_cost, w1: .cache_creation_input_token_cost_above_1hr }
-            | with_entries(select(.value | type == "number"))' 2>/dev/null)
-        [[ -n $r ]] || r='{}'
-        jq -c --arg m "$m" --argjson r "$r" '.[$m] = $r' "$price" 2>/dev/null | publish "$price"
-      done
+      # Rates per model from engine.py's own price table (Anthropic's price list).
+      python3 "${BASH_SOURCE[0]%/*}/engine.py" prices > "$price" 2>/dev/null || echo '{}' > "$price"
 
       jq -cn --argjson rows "$rows" --argjson live "$live" --slurpfile p <(cat "$price" 2>/dev/null || echo '{}') \
              --argjson ws "$ws" --argjson at "$(date +%s%3N)" '
