@@ -13,7 +13,7 @@ and messages only; cost estimated from each model's average token mix, active
 time unknown). The same file also fills the part of a day whose transcripts are gone. Prices: https://platform.claude.com/docs/en/about-claude/pricing
 """
 import glob, json, os, pickle, sys, time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR", HOME + "/.claude")
@@ -246,6 +246,19 @@ def remainder():
     return {d["date"]: d["tokensByModel"] for d in sc.get("dailyModelTokens", [])}, (avg, act)
 
 
+def estimated():
+    """Days the user guessed (DATA/estimate.json: from, to, tokens, cost), listed as their own model."""
+    try:
+        e = json.load(open(DATA + "/estimate.json"))
+        a, b = date.fromisoformat(e["from"]), date.fromisoformat(e["to"])
+    except Exception:
+        return {}
+    n = (b - a).days + 1
+    t, c = e["tokens"] // n, e["cost"] / n
+    return {(a + timedelta(i)).isoformat(): {"c": c, "t": t, "m": 0, "b": [0, 0, t, 0], "a": 0, "sc": 0,
+            "mo": {"estimated (guess)": {"c": c, "t": t, "m": 0}}} for i in range(n)}
+
+
 def build(led, today_h):
     ld = led["days"]
     rem, extra = remainder()
@@ -270,6 +283,8 @@ def build(led, today_h):
             v["m"] = act.get(d, {}).get("messageCount", 0)
             v["sc"] = act.get(d, {}).get("sessionCount", 0)
         out[d] = v
+    for d, v in estimated().items():
+        out.setdefault(d, v)
     keys = sorted(out)
     costs = sorted(out[k]["c"] for k in keys if out[k]["c"] > 0)
     def lvl(c):
