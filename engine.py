@@ -247,16 +247,25 @@ def remainder():
 
 
 def estimated():
-    """Days the user guessed (DATA/estimate.json: from, to, tokens, cost), listed as their own model."""
+    """Days the user guessed, from DATA/estimate.json:
+    {"tokens": total, "mix": [in, out, cache read, cache write], "periods": [[from, to, model], ...]}"""
     try:
         e = json.load(open(DATA + "/estimate.json"))
-        a, b = date.fromisoformat(e["from"]), date.fromisoformat(e["to"])
+        days = []
+        for a, b, m in e["periods"]:
+            d = date.fromisoformat(a)
+            while d <= date.fromisoformat(b):
+                days.append((d.isoformat(), m))
+                d += timedelta(1)
     except Exception:
         return {}
-    n = (b - a).days + 1
-    t, c = e["tokens"] // n, e["cost"] / n
-    return {(a + timedelta(i)).isoformat(): {"c": c, "t": t, "m": 0, "b": [0, 0, t, 0], "a": 0, "sc": 0,
-            "mo": {"estimated (guess)": {"c": c, "t": t, "m": 0}}} for i in range(n)}
+    out = {}
+    for d, m in days:
+        t = e["tokens"] // len(days)
+        b = [round(t * x) for x in e["mix"]]
+        c = cost(m, b[0], b[1], b[2], b[3], 0) or 0.0
+        out[d] = {"c": c, "t": t, "m": 0, "b": b, "a": 0, "sc": 0, "mo": {m: {"c": c, "t": t, "m": 0}}}
+    return out
 
 
 def build(led, today_h):
