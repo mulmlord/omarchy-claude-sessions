@@ -75,7 +75,7 @@ case $mode in
     exec 9> "$cache/sessions.lock"; flock -w 30 9
     out=$cache/sessions.json price=$cache/pricing.json
     if (( $(age "$out") >= max_age )) || [[ $(jq -r '.ws // 0' "$out" 2>/dev/null) != "$ws" ]]; then
-      projects=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
+      . "${BASH_SOURCE[0]%/*}/config-dirs.sh"
       # A session moved into a background job runs on in the job's transcript
       # (which repeats the earlier conversation): its files count for the
       # session, and the message-id dedupe below drops the repeated part.
@@ -85,15 +85,19 @@ case $mode in
       while read -r sid own; do
         [[ $sid =~ ^[0-9a-f-]+$ && $own =~ ^[0-9a-f-]+$ ]] || continue
         owner[$sid]=$own
-        files+=("$projects"/*/"$sid".jsonl "$projects"/*/"$sid"/subagents/agent-*.jsonl)
+        for c in "${config_dirs[@]}"; do
+          files+=("$c"/projects/*/"$sid".jsonl "$c"/projects/*/"$sid"/subagents/agent-*.jsonl)
+        done
       done < <("${BASH_SOURCE[0]%/*}/sessions.sh" | jq -r '.[] | "\(.sessionId) \(.sessionId)",
                  (select(.jobSessionId) | "\(.jobSessionId) \(.sessionId)")' 2>/dev/null)
       live=$(printf '%s\n' "${owner[@]}" | jq -Rsc 'split("\n") | map(select(. != "")) | unique')
-      mapfile -t -O "${#files[@]}" files < <(find "$projects" -name '*.jsonl' -newermt "@$ws" 2>/dev/null)
+      mapfile -t -O "${#files[@]}" files < <(find "${config_dirs[@]/%//projects}" -name '*.jsonl' -newermt "@$ws" 2>/dev/null)
       rows=$(
         printf '%s\n' "${files[@]}" | sort -u | while read -r f; do
           [[ -n $f ]] || continue
-          rel=${f#"$projects"/}
+          rel=${f##*/projects/}
+          # The 5-hour limit is the main account's: further accounts stay out of its window.
+          main=false; [[ $f == "${config_dirs[0]}"/* ]] && main=true
           case $rel in
             */*/subagents/agent-*.jsonl) sid=${rel#*/}; sid=${sid%%/*}; agent=${rel##*/agent-}; agent=${agent%.jsonl} ;;
             */*/*) continue ;;
@@ -101,7 +105,7 @@ case $mode in
             *) continue ;;
           esac
           sid=${owner[$sid]:-$sid}
-          printf '{"__f":{"s":"%s","a":"%s"}}\n' "$sid" "$agent"
+          printf '{"__f":{"s":"%s","a":"%s","main":%s}}\n' "$sid" "$agent" "$main"
           grep -F '"type":"assistant"' "$f"
         done | jq -Rnc --arg ws "$(date -u -d "@$ws" +%Y-%m-%dT%H:%M:%SZ)" '
           # One record per API response: streamed blocks repeat its usage.
@@ -110,13 +114,13 @@ case $mode in
             elif .f != null and $l.type == "assistant" and ($l.message.usage | type) == "object" then
               ($l.message.usage) as $u | ($u.cache_creation.ephemeral_1h_input_tokens // 0) as $c1
               | .m[.f.s + "/" + .f.a + "/" + ($l.message.id // $l.uuid // "")] =
-                  [ .f.s, .f.a, ($l.message.model // ""), (($l.timestamp // "") >= $ws),
+                  [ .f.s, .f.a, ($l.message.model // ""), (.f.main and ($l.timestamp // "") >= $ws),
                     ($u.input_tokens // 0), ($u.output_tokens // 0), ($u.cache_read_input_tokens // 0),
-                    ([($u.cache_creation_input_tokens // 0) - $c1, 0] | max), $c1 ]
+                    ([($u.cache_creation_input_tokens // 0) - $c1, 0] | max), $c1, .f.main ]
             else . end)
           | [ .m[] ] | group_by(.[0:4])
           | map({ s: .[0][0], a: .[0][1], model: .[0][2], w: .[0][3], n: length,
-                  i: (map(.[4]) | add), o: (map(.[5]) | add), r: (map(.[6]) | add), c5: (map(.[7]) | add), c1: (map(.[8]) | add) })' 2>/dev/null
+                  i: (map(.[4]) | add), o: (map(.[5]) | add), r: (map(.[6]) | add), c5: (map(.[7]) | add), c1: (map(.[8]) | add), main: .[0][9] })' 2>/dev/null
       )
       [[ -n $rows ]] || rows='[]'
 
@@ -126,7 +130,8 @@ case $mode in
       jq -cn --argjson rows "$rows" --argjson live "$live" --slurpfile p <(cat "$price" 2>/dev/null || echo '{}') \
              --argjson ws "$ws" --argjson at "$(date +%s%3N)" '
         def agg: { t: [ (map(.i) | add // 0), (map(.o) | add // 0), (map(.r) | add // 0), (map(.c5 + .c1) | add // 0) ],
-                   n: (map(.n) | add // 0), c: (map(.cost) | add // 0), wc: (map(select(.w) | .cost) | add // 0) };
+                   n: (map(.n) | add // 0), c: (map(.cost) | add // 0), # null: a further account, no share of the main limit
+                   wc: (if any(.main) then map(select(.w) | .cost) | add // 0 else null end) };
         ($p[0] // {}) as $price
         | [ $rows[] | (($price[.model] // {}) as $q
             | . + { cost: (.i * ($q.i // 0) + .o * ($q.o // 0) + .r * ($q.r // 0) + .c5 * ($q.w // 0) + .c1 * ($q.w1 // $q.w // 0)) }) ]

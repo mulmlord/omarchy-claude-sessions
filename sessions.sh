@@ -48,8 +48,7 @@
 # size and mtime (scan/), so only transcripts that grew are read again, all
 # through one jq, and the merge parses a few KB. Most of a run is process
 # startup, hence builtins over cat/$(<…) and subshells.
-config="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-dir="$config/sessions"
+. "${BASH_SOURCE[0]%/*}/config-dirs.sh"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/mulm.claude-sessions"
 scan=$cache/scan
 stale=900
@@ -71,7 +70,8 @@ exec 9> "$cache/live.lock"
 flock -w 5 9
 fresh && emit
 
-files=("$dir"/*.json)
+files=()
+for c in "${config_dirs[@]}"; do files+=("$c"/sessions/*.json); done
 live=""
 for f in "${files[@]}"; do
   pid=${f##*/}; pid=${pid%.json}
@@ -88,7 +88,8 @@ fingerprint() {  # paths…
 }
 watch=()
 [[ -r $cache/live.watch ]] && mapfile -t watch < "$cache/live.watch"
-fingerprint "${BASH_SOURCE[0]}" "${files[@]}" "${watch[@]}"   # the script too: an edit invalidates
+extra=(); [[ -r $config_list ]] && extra=("$config_list")
+fingerprint "${BASH_SOURCE[0]}" "${extra[@]}" "${files[@]}" "${watch[@]}"   # the script too: an edit invalidates
 fp=$REPLY
 oldfp=""
 { IFS= read -r -d '' oldfp < "$cache/live.fp"; } 2>/dev/null
@@ -108,11 +109,14 @@ sessions='[]' agentFiles=() transcripts=() newWatch=()
       [[ -n ${owner[$s]} ]] && continue   # an orphaned job is its own job
       owner[$s]=$sid
       started[$s]=$((${at:-0} / 1000))
-      agentFiles+=("$config"/projects/*/"$s"/subagents/agent-*.jsonl "$config"/projects/*/"$s"/subagents/workflows/*/agent-*.jsonl)
-      transcripts+=("$config"/projects/*/"$s".jsonl)
-      newWatch+=("$config"/projects/*/"$s" "$config"/projects/*/"$s"/subagents "$config"/projects/*/"$s".jsonl
-                 "$config"/projects/*/"$s"/subagents/agent-*.json* "$config"/projects/*/"$s"/subagents/workflows
-                 "$config"/projects/*/"$s"/subagents/workflows/* "$config"/projects/*/"$s"/subagents/workflows/*/agent-*.json* "$cache/ctx/$s.json")
+      for config in "${config_dirs[@]}"; do
+        agentFiles+=("$config"/projects/*/"$s"/subagents/agent-*.jsonl "$config"/projects/*/"$s"/subagents/workflows/*/agent-*.jsonl)
+        transcripts+=("$config"/projects/*/"$s".jsonl)
+        newWatch+=("$config"/projects/*/"$s" "$config"/projects/*/"$s"/subagents "$config"/projects/*/"$s".jsonl
+                   "$config"/projects/*/"$s"/subagents/agent-*.json* "$config"/projects/*/"$s"/subagents/workflows
+                   "$config"/projects/*/"$s"/subagents/workflows/* "$config"/projects/*/"$s"/subagents/workflows/*/agent-*.json*)
+      done
+      newWatch+=("$cache/ctx/$s.json")
     done
   done
 } < <( ((${#files[@]})) && jq -rs --argjson live "{${live%,}}" '
@@ -160,7 +164,7 @@ done < <(stat -c '%Y %W %s %n' -- "${transcripts[@]}" "${agentFiles[@]}" 2>/dev/
 # repeat the whole conversation, so they are skipped. All stale files are
 # re-read in one pass, through one jq, and split back into their cache files.
 scanVersion=v10
-cacheOf() { local c=${1#"$config"/projects/}; REPLY=$scan/${c//\//%}; }
+cacheOf() { local c=${1#"$HOME"/}; REPLY=$scan/${c//\//%}; }
 declare -A modeOf=()
 for t in "${transcripts[@]}"; do
   s=${t##*/}; s=${s%.jsonl}

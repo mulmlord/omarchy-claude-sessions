@@ -19,6 +19,7 @@ HOME = os.path.expanduser("~")
 CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR", HOME + "/.claude")
 CACHE = os.environ.get("XDG_CACHE_HOME", HOME + "/.cache") + "/mulm.claude-sessions"
 DATA = os.environ.get("XDG_DATA_HOME", HOME + "/.local/share") + "/mulm.claude-sessions"
+CONFIG_LIST = os.environ.get("XDG_CONFIG_HOME", HOME + "/.config") + "/mulm.claude-sessions/config-dirs"
 GAP = 300  # s: a pause longer than this ends an active stretch
 
 # $/MTok: input, 5m cache write, 1h cache write, cache read, output. Longest prefix wins.
@@ -67,10 +68,19 @@ def ts(s):
         return None
 
 
+def config_dirs():
+    """The main config folder plus those listed in CONFIG_LIST (further accounts)."""
+    try:
+        extra = [os.path.expanduser(x.rstrip("/")) for x in open(CONFIG_LIST).read().splitlines()]
+    except OSError:
+        extra = []
+    return list(dict.fromkeys([CLAUDE] + [d for d in extra if d.startswith("/")]))
+
+
 def scan(st, files=None):
     """Incremental parse into st: {path: [size, offset, msgs, stamps, sid]}. True if anything changed."""
     if files is None:
-        files = glob.glob(CLAUDE + "/projects/**/*.jsonl", recursive=True)
+        files = [f for d in config_dirs() for f in glob.glob(d + "/projects/**/*.jsonl", recursive=True)]
     changed = False
     for f in files:
         try:
@@ -82,7 +92,7 @@ def scan(st, files=None):
             continue
         if not e or size < e[1]:
             e = [0, 0, {}, [], None]
-        rel = f[len(CLAUDE + "/projects/"):].split("/")
+        rel = f.rsplit("/projects/", 1)[1].split("/")
         sid = rel[1] if len(rel) > 2 else rel[-1][:-6]  # subagents count for their session
         with open(f, "rb") as fh:
             fh.seek(e[1])
@@ -216,6 +226,8 @@ def save_ledger(led):
     os.replace(tmp, DATA + "/ledger.json")
 
 
+# shortcut: the ledger does not keep accounts apart. A folder added with older history can hide main days whose
+# transcripts are gone, and absorbs stats-cache.json gaps; split the ledger per folder if that ever matters.
 def merge(led, days, conc):
     ld = led["days"]
     for d, v in days.items():

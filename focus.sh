@@ -38,7 +38,8 @@ if [[ -n $pane ]] && command -v herdr > /dev/null; then
   [[ -n $sock ]] && export HERDR_SOCKET_PATH=$sock   # a named herdr session's server
   # The environment holds the pane id from launch; ask herdr where the session
   # lives now, so a pane moved to another space since then is still found.
-  sid=$(jq -r '.sessionId // empty' "$HOME/.claude/sessions/$pid.json" 2>/dev/null)
+  . "${BASH_SOURCE[0]%/*}/config-dirs.sh"
+  sid=$(cat "${config_dirs[@]/%//sessions/$pid.json}" 2>/dev/null | jq -r '.sessionId // empty' 2>/dev/null)
   if [[ -n $sid ]]; then
     now=$(herdr agent list 2>/dev/null |
       jq -r --arg sid "$sid" 'first(.result.agents[]? | select(.agent_session.value? == $sid) | .pane_id) // empty')

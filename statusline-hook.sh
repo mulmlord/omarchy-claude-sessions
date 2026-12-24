@@ -13,7 +13,8 @@ input=$(cat)
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/mulm.claude-sessions"
 
 rl=$(jq -c 'select((.rate_limits.five_hour // .rate_limits.seven_day) != null) | .rate_limits + {at: (now * 1000 | floor)}' <<< "$input" 2>/dev/null)
-if [[ -n $rl ]]; then
+# A further account (CLAUDE_CONFIG_DIR) has its own limits; the widget shows the main one's.
+if [[ -n $rl && ${CLAUDE_CONFIG_DIR:-$HOME/.claude} == "$HOME/.claude" ]]; then
   mkdir -p "$dir" && printf '%s\n' "$rl" > "$dir/ratelimits.json.$$" && mv -f "$dir/ratelimits.json.$$" "$dir/ratelimits.json"
 fi
 

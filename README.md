@@ -75,7 +75,7 @@ Change these in Omarchy's settings panel for the widget:
 
 ## Data and network
 
-The widget reads local files only: `~/.claude/sessions/`, `~/.claude/projects/` (respects `CLAUDE_CONFIG_DIR`). It caches in `~/.cache/mulm.claude-sessions/`.
+The widget reads local files only: `~/.claude/sessions/`, `~/.claude/projects/` (respects `CLAUDE_CONFIG_DIR`). For a second account with its own config folder, list that folder in `~/.config/mulm.claude-sessions/config-dirs` (one per line, e.g. `~/.claude-work`): its sessions, tokens and costs are counted too; the limits stay those of the main account. It caches in `~/.cache/mulm.claude-sessions/`.
 
 Network access goes only through tokscale (limits). Anthropic's usage endpoint is asked at most every 5–15 minutes, because it rate-limits frequent polling. Model prices are looked up once a week. The bar draws one widget per monitor; all of them share one cached result.
 

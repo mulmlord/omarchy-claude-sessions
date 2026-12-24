@@ -660,7 +660,7 @@ Panel {
   function limitShare(u) {
     var lim = sessionLimit
     var total = Number(sessionUsage.windowCost) || 0
-    if (!u || !lim || !(lim.resetsMs > nowMs) || total <= 0) return -1
+    if (!u || u.wc === null || !lim || !(lim.resetsMs > nowMs) || total <= 0) return -1
     return lim.used * (Number(u.wc) || 0) / total
   }
   function percent(share) {
